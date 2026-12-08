@@ -19,6 +19,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { askReviewer, criticalLabel } from "@/lib/approval-gate";
 import { api } from "@/lib/api";
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
@@ -247,11 +248,20 @@ function InterceptCard({
     return () => { live = false; };
   }, [pendingId, retry]);
 
+  const category = (pending?.category || (detail?.category as string | undefined) || "") as string;
+  const target = (pending?.target || (detail?.target as string | undefined) || "") as string;
+
   async function decide(decision: "allowed" | "denied") {
     if (step.inherited || !pendingId || deciding) return;
+    let reviewer: { reviewer: string; note?: string } | undefined;
+    if (category) {
+      const r = askReviewer(decision === "allowed" ? "approve" : "deny");
+      if (!r) return;
+      reviewer = r;
+    }
     setDeciding(true);
     try {
-      await api.interceptDecide(pendingId, decision);
+      await api.interceptDecide(pendingId, decision, reviewer);
       setDecided(decision);
       toast.success(decision === "allowed" ? swt("interface.m2142") : swt("interface.m2143"));
     } catch (e) {
@@ -282,6 +292,17 @@ function InterceptCard({
                 <span className="text-muted-foreground">#{pendingId}</span>
               )}
             </div>
+            {category ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="destructive">Critical: {criticalLabel(category)}</Badge>
+                {target ? (
+                  <span className="text-muted-foreground">
+                    Target: <code className="font-mono">{target}</code>
+                  </span>
+                ) : null}
+                {pending?.decided_by ? <span className="text-muted-foreground">Decided by {pending.decided_by}</span> : null}
+              </div>
+            ) : null}
             {inputStr && (
               <p className="font-mono text-muted-foreground truncate">{inputStr}</p>
             )}

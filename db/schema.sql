@@ -1088,6 +1088,47 @@ ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS decision_source TEXT NOT 
 UPDATE intercept_pending SET decision_source=CASE WHEN rule_id IS NOT NULL THEN 'rule'
  WHEN reason LIKE '[Model]%' OR reason LIKE '[모델]%' OR reason LIKE '[模型]%' THEN 'model' ELSE 'unknown' END WHERE decision_source='';
 
+-- Critical-action approval gate (human approval for exploitation, credential attacks,
+-- destructive writes, scope expansion, high-volume actions, exfiltration, persistence,
+-- lateral movement/privilege escalation and tools outside the pre-approved toolset).
+-- category is '' for ordinary rule/model asks.
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS category   TEXT NOT NULL DEFAULT '';
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS target     TEXT NOT NULL DEFAULT '';
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS decided_by TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_intercept_pending_category ON intercept_pending(category, created_at DESC) WHERE category <> '';
+
+-- Approval records: permanent, append-only log of every human (or system) decision on
+-- an approval request: who, what, when. Rows are never updated or deleted; the trigger
+-- below rejects UPDATE and DELETE so the log survives task deletion/archive/restore.
+CREATE TABLE IF NOT EXISTS approval_records (
+    id              BIGSERIAL PRIMARY KEY,
+    pending_id      BIGINT NOT NULL,
+    task_id         TEXT NOT NULL DEFAULT '',
+    conversation_id BIGINT,
+    agent_name      TEXT NOT NULL DEFAULT '',
+    tool_name       TEXT NOT NULL,
+    tool_input      JSONB NOT NULL DEFAULT '{}',
+    category        TEXT NOT NULL DEFAULT '',
+    target          TEXT NOT NULL DEFAULT '',
+    reason          TEXT NOT NULL DEFAULT '',
+    decision        TEXT NOT NULL CHECK (decision IN ('approved', 'denied', 'timeout', 'cancelled', 'stopped')),
+    decided_by      TEXT NOT NULL DEFAULT '',
+    decided_ip      TEXT NOT NULL DEFAULT '',
+    note            TEXT NOT NULL DEFAULT '',
+    requested_at    TIMESTAMPTZ NOT NULL,
+    decided_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_approval_records_task    ON approval_records(task_id, decided_at DESC);
+CREATE INDEX IF NOT EXISTS idx_approval_records_decided ON approval_records(decided_at DESC);
+CREATE OR REPLACE FUNCTION approval_records_append_only() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'approval_records is append-only';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_approval_records_append_only ON approval_records;
+CREATE TRIGGER trg_approval_records_append_only BEFORE UPDATE OR DELETE ON approval_records
+    FOR EACH ROW EXECUTE FUNCTION approval_records_append_only();
+
 -- =====================================================================
 -- L. Persistent findings.
 -- =====================================================================

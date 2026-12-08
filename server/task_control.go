@@ -136,6 +136,22 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		s.cancelTaskChat(t.ID, agent.AbortChatPausedWithTask)
 		out.Paused, out.Status = true, "paused"
 		s.startBackgroundReconcile()
+	case "stop":
+		// Stop control: deny every approval still waiting for this task, then halt
+		// all of its workers and the main agent (a pause the operator must resume
+		// explicitly). Denials are written to the permanent approval log.
+		denied := 0
+		if s.m.interceptor != nil {
+			denied = s.m.interceptor.StopTaskApprovals(t.ID, "operator (stop)")
+		}
+		if !t.lifecycleSnapshot().Paused {
+			if _, err := s.applyTaskControlWithCause(t, "pause", pauseCause); err != nil && !isTerminalStatus(t.lifecycleSnapshot().Status) {
+				return out, err
+			}
+		}
+		out.Paused, out.Status = true, "paused"
+		log.Printf("[task] #%s stopped by operator; %d pending approvals denied", t.ID, denied)
+		return out, nil
 	case "resume":
 		queued, err := s.admitPausedTask(t)
 		if err != nil {
@@ -144,7 +160,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		out.Queued = queued
 		out.Status = map[bool]string{true: "queued", false: "running"}[queued]
 	default:
-		return out, locale.Errorf("action must be pause|resume")
+		return out, locale.Errorf("action must be pause|resume|stop")
 	}
 	log.Printf("[task] #%s %s", t.ID, map[string]string{"pause": locale.Text(locale.ServerDefault(), "Paused"), "resume": locale.Text(locale.ServerDefault(), "Resumed")}[action])
 	return out, nil

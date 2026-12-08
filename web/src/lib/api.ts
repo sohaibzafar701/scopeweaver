@@ -55,6 +55,7 @@ import type {
   InterceptApprovalRow,
   InterceptDetail,
   InterceptPending,
+  ApprovalRecord,
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
@@ -304,7 +305,7 @@ export const api = {
       active_llm_profile_id: activeLLMProfileId ?? null,
     }),
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
-  controlTask: (id: string, action: "pause" | "resume") =>
+  controlTask: (id: string, action: "pause" | "resume" | "stop") =>
     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>
     post<{ items: BatchControlItem[] }>("/tasks/control/batch", { task_ids: taskIds, action }),
@@ -1249,8 +1250,14 @@ export const api = {
   // ---- intercept pending (ask) ----
   interceptPending: () => get<{ pending: InterceptPending[] }>("/intercept/pending").then((r) => arr(r.pending)),
   interceptGetOne: (id: number) => get<InterceptPending>(`/intercept/pending/${id}`),
-  interceptDecide: (id: number, decision: "allowed" | "denied") =>
-    post<{ ok: boolean }>(`/intercept/pending/${id}/decide`, { decision }),
+  interceptDecide: (id: number, decision: "allowed" | "denied", reviewer?: { reviewer: string; note?: string }) =>
+    post<{ ok: boolean }>(`/intercept/pending/${id}/decide`, { decision, ...reviewer }),
+  approvalRecords: (input?: { task_id?: string; category?: string; decision?: string; page?: number; size?: number }) => {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(input ?? {})) if (v !== undefined && v !== "") query.set(k, String(v));
+    const qs = query.toString();
+    return get<{ items: ApprovalRecord[]; total: number }>(`/approval-records${qs ? `?${qs}` : ""}`);
+  },
   interceptExecution: (id: number, conversationId?: number) =>
     get<import("@/lib/types").InterceptExecution>(
       `/intercept/history/${id}/execution${conversationId ? `?conversation=${conversationId}` : ""}`,

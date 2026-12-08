@@ -85,10 +85,20 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
+	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+	// Critical-action approval gate: runs for every tool (not only the
+	// intercept-enabled ones), and ordinary allow rules or the LLM judge cannot
+	// pre-empt it. The tool layer re-checks the same call (agent.CriticalGate),
+	// so the gate also holds for runs without hooks.
+	if g.interceptor.IsCritical(ev.ToolName, ev.Input) {
+		if ok, msg := g.interceptor.GateCriticalHook(ctx, ev.ToolName, ev.Input); !ok {
+			return g.block(ev.ToolName, systemBlockMessage(msg), "")
+		}
+		return hook.Result{}
+	}
 	if !g.interceptor.IsToolEnabled(ev.ToolName) {
 		return hook.Result{}
 	}
-	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input, locale.FromContext(ctx))
 	if !matched {
 		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off

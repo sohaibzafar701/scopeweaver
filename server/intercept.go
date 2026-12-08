@@ -386,6 +386,8 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Decision string `json:"decision"` // "allowed" | "denied"
+		Reviewer string `json:"reviewer"` // required for critical actions
+		Note     string `json:"note"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeError(w, 400, err)
@@ -395,7 +397,12 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, locale.Text(responseLanguage(w), "decision must be allowed or denied"))
 		return
 	}
-	if err := s.m.interceptor.Decide(id, req.Decision == "allowed"); err != nil {
+	rv := db.Reviewer{Name: req.Reviewer, IP: requestIP(r), Note: req.Note}
+	if err := s.m.interceptor.DecideBy(id, req.Decision == "allowed", rv); err != nil {
+		if isReviewerErr(err) {
+			writeError(w, 400, err)
+			return
+		}
 		if errors.Is(err, intercept.ErrAlreadyDecided) {
 			writeError(w, 409, err)
 			return

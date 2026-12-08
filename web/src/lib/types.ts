@@ -1378,6 +1378,31 @@ export interface InterceptPending {
   reason: string; // Rule message or model decision reason, with a model prefix for model decisions.
   decided_at?: string;
   created_at: string;
+  // Critical-action approval gate: category is "" for ordinary rule/model asks.
+  category?: string;
+  target?: string;
+  decided_by?: string;
+}
+
+// ApprovalRecord is one row of the permanent, append-only approval log.
+export interface ApprovalRecord {
+  id: number;
+  pending_id: number;
+  task_id: string;
+  conversation_id?: number | null;
+  agent_name: string;
+  tool_name: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  tool_input: Record<string, any>;
+  category: string;
+  target: string;
+  reason: string;
+  decision: "approved" | "denied" | "timeout" | "cancelled" | "stopped";
+  decided_by: string;
+  decided_ip: string;
+  note: string;
+  requested_at: string;
+  decided_at: string;
 }
 
 // JudgeConfig globally configures fallback model approval when no interception rule matches.

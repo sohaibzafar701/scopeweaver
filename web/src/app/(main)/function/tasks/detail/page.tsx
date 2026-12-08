@@ -7,7 +7,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, OctagonXIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -294,6 +294,20 @@ function TaskDetailInner() {
     }
   }
 
+  // Stop: deny every approval still waiting and halt all workers and the main
+  // agent. The task stays paused until someone resumes it.
+  async function stopTask() {
+    if (task && ["done", "failed", "timeout"].includes(task.status)) return;
+    if (!window.confirm("Stop this task? All pending approvals are denied and every agent halts immediately.")) return;
+    try {
+      await api.controlTask(id, "stop");
+      setPaused(true);
+      toast.success("Task stopped. Pending approvals were denied.");
+    } catch (e) {
+      toast.error(swt("interface.m0801") + (e as Error).message);
+    }
+  }
+
   async function archiveTask() {
     if (!task || archiving) return;
     setArchiving(true);
@@ -399,6 +413,10 @@ function TaskDetailInner() {
           <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
             {controlIcon}
             {controlLabel}
+          </Button>
+          <Button size="sm" variant="destructive" onClick={stopTask} disabled={terminal}>
+            <OctagonXIcon data-icon="inline-start" />
+            Stop
           </Button>
         </div>
         <p className="truncate text-xs text-muted-foreground">{task.goal}</p>

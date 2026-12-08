@@ -28,6 +28,10 @@ func newSDKShutdownServer(t *testing.T) (*Server, context.CancelFunc) {
 	// This fixture also compiles on the baseline, which has no ownership API.
 	s := New(ctx, m, dir, dir, dir)
 	agent.ToolResolve, agent.PromptOverride = nil, nil
+	// The probe tool is a test-only extra; the approval gate is covered elsewhere.
+	oldGate := agent.CriticalGate
+	agent.CriticalGate = nil
+	t.Cleanup(func() { agent.CriticalGate = oldGate })
 	t.Cleanup(func() {
 		cancel()
 		drainCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)

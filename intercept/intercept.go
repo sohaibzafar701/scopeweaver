@@ -710,23 +710,8 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 
 var ErrAlreadyDecided = locale.NewError("Approval was already resolved or does not exist; refresh the record")
 
-// Decide resolves a pending request. Called by the HTTP decide endpoint.
+// Decide resolves a pending request without a named reviewer. Critical requests
+// reject it; use DecideBy.
 func (i *Interceptor) Decide(pendingID int64, allowed bool) error {
-	status := "denied"
-	if allowed {
-		status = "allowed"
-	}
-	action, reason := "deny", locale.Text(locale.ServerDefault(), "Human denied execution")
-	if allowed {
-		action, reason = "allow", locale.Text(locale.ServerDefault(), "Human allowed execution")
-	}
-	resolved, err := i.db.ResolveIntercept(pendingID, status, action, reason)
-	if err != nil {
-		return err
-	}
-	if !resolved {
-		return ErrAlreadyDecided
-	}
-	i.pending.resolve(pendingID, allowed)
-	return nil
+	return i.DecideBy(pendingID, allowed, db.Reviewer{})
 }

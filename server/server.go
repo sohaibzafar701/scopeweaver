@@ -286,6 +286,7 @@ func newServer(ctx context.Context, m *Manager, skillDir string, dataDir string,
 	s.backgroundWG.Go(s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval judges commands that match no interception rule.
+	s.wireCriticalGate()      // Human approval gate for critical actions, enforced in the agent tool layer.
 	if m.pg != nil {
 		m.startScheduler(s) // Register ownership before launch, after recovery and task restoration.
 	}
@@ -991,6 +992,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/intercept/pending", s.interceptListPending)
 	mux.HandleFunc("GET /api/intercept/pending/{id}", s.interceptGetOne)
 	mux.HandleFunc("POST /api/intercept/pending/{id}/decide", s.interceptDecide)
+	mux.HandleFunc("GET /api/approval-records", s.listApprovalRecords)
+	mux.HandleFunc("GET /api/intercept/critical-categories", s.listCriticalCategories)
+	mux.HandleFunc("GET /api/intercept/approved-tools", s.getApprovedTools)
+	mux.HandleFunc("PUT /api/intercept/approved-tools", s.setApprovedTools)
 	mux.HandleFunc("GET /api/intercept/history", s.interceptHistory)
 	mux.HandleFunc("GET /api/intercept/history/{id}", s.interceptDetail)
 	mux.HandleFunc("GET /api/intercept/history/{id}/execution", s.interceptExecution)
@@ -1193,8 +1198,8 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err)
 		return
 	}
-	if req.Action != "pause" && req.Action != "resume" {
-		writeErr(w, 400, "action must be pause|resume")
+	if req.Action != "pause" && req.Action != "resume" && req.Action != "stop" {
+		writeErr(w, 400, "action must be pause|resume|stop")
 		return
 	}
 	result, err := s.applyTaskControl(t, req.Action)

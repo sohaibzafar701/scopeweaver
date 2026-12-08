@@ -28,8 +28,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { askReviewer, criticalLabel } from "@/lib/approval-gate";
 import { api } from "@/lib/api";
 import type {
+  ApprovalRecord,
   InterceptApprovalFilter,
   InterceptApprovalRow,
   InterceptAudit,
@@ -622,6 +624,11 @@ function ApprovalTable({
                 <TableCell className="hidden text-muted-foreground sm:table-cell">{row.id}</TableCell>
                 <TableCell>
                   <code className="block truncate text-xs">{row.tool_name}</code>
+                  {row.category ? (
+                    <Badge variant="destructive" className="mt-1 max-w-full truncate" title={row.target || undefined}>
+                      {criticalLabel(row.category)}
+                    </Badge>
+                  ) : null}
                 </TableCell>
                 <TableCell className="hidden md:table-cell">
                   <div className="flex flex-col gap-1">
@@ -641,6 +648,9 @@ function ApprovalTable({
                 </TableCell>
                 <TableCell>
                   <StatusBadge status={row.status} />
+                  {row.decided_by ? (
+                    <span className="mt-1 block truncate text-muted-foreground text-xs">by {row.decided_by}</span>
+                  ) : null}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground text-xs lg:table-cell">
                   {fmtTime(row.created_at)}
@@ -762,10 +772,17 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
 
   const decide: Decide = async (id, decision) => {
     if (decisionLock.current) return;
+    const critical = [...pendingRows, ...rows].find((row) => row.id === id)?.category;
+    let reviewer: { reviewer: string; note?: string } | undefined;
+    if (critical) {
+      const r = askReviewer(decision === "allowed" ? "approve" : "deny");
+      if (!r) return;
+      reviewer = r;
+    }
     decisionLock.current = true;
     setDeciding(true);
     try {
-      await api.interceptDecide(id, decision);
+      await api.interceptDecide(id, decision, reviewer);
       // Invalidate a list request started before this decision.
       request.current++;
       // Optimistically drop the decided item from the independent pending queue
@@ -925,6 +942,95 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
           />
         ) : null}
       </section>
+      <ApprovalLog taskId={taskId} revision={revision} />
     </div>
+  );
+}
+
+// ApprovalLog shows the permanent, append-only approval records: who decided
+// which critical action, when, and from where.
+function ApprovalLog({ taskId, revision }: { taskId?: string; revision: number }) {
+  const [items, setItems] = React.useState<ApprovalRecord[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [page, setPage] = React.useState(1);
+  const [pageSize, setPageSize] = React.useState(20);
+  const [error, setError] = React.useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision reloads after a decision.
+  React.useEffect(() => {
+    let live = true;
+    const load = () =>
+      api
+        .approvalRecords({ task_id: taskId, page, size: pageSize })
+        .then((r) => {
+          if (!live) return;
+          setItems(r.items ?? []);
+          setTotal(r.total ?? 0);
+          setError("");
+        })
+        .catch((e) => live && setError((e as Error).message));
+    void load();
+    const timer = setInterval(load, 10000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [taskId, page, pageSize, revision]);
+  return (
+    <section className="overflow-hidden rounded-xl border" aria-label="Approval log">
+      <div className="border-b px-4 py-3 font-medium text-sm">
+        Approval log ({total})
+        <span className="ml-2 text-muted-foreground text-xs">Permanent record of every human decision. Entries cannot be edited or deleted.</span>
+      </div>
+      {error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+      <Table className="table-fixed" aria-label="Approval log entries">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-40">Decided at</TableHead>
+            <TableHead className="w-28">Decision</TableHead>
+            <TableHead className="w-32">Reviewer</TableHead>
+            <TableHead className="w-44">Category</TableHead>
+            <TableHead className="hidden md:table-cell">Target</TableHead>
+            <TableHead className="hidden lg:table-cell">Action</TableHead>
+            <TableHead className="hidden w-28 xl:table-cell">Task</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {items.map((r) => (
+            <TableRow key={r.id}>
+              <TableCell className="text-muted-foreground text-xs">{fmtTime(r.decided_at)}</TableCell>
+              <TableCell>
+                <Badge variant={r.decision === "approved" ? "default" : "destructive"}>{r.decision}</Badge>
+              </TableCell>
+              <TableCell className="truncate text-xs" title={r.decided_ip ? `IP ${r.decided_ip}` : undefined}>
+                {r.decided_by || "-"}
+              </TableCell>
+              <TableCell className="truncate text-xs">{criticalLabel(r.category) || "Rule / model ask"}</TableCell>
+              <TableCell className="hidden truncate font-mono text-xs md:table-cell">{r.target || "-"}</TableCell>
+              <TableCell className="hidden lg:table-cell">
+                <code className="block truncate text-muted-foreground text-xs" title={JSON.stringify(r.tool_input)}>
+                  {r.tool_name} {JSON.stringify(r.tool_input)}
+                </code>
+              </TableCell>
+              <TableCell className="hidden text-xs xl:table-cell">{r.task_id || "-"}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <TablePagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        onPageChange={setPage}
+        onPageSizeChange={(n) => {
+          setPageSize(n);
+          setPage(1);
+        }}
+        pageSizeOptions={[10, 20, 50]}
+      />
+    </section>
   );
 }

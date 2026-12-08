@@ -34,6 +34,14 @@ type DeferredInfo struct {
 // until a user assigns a skill/MCP to the agent in the UI.
 var ToolAugment func(ctx context.Context, agentKey string) (extra []actool.CoreTool, def DeferredInfo, cleanup func())
 
+// CriticalGate, if set, is the human approval gate for critical actions. It runs
+// inside every agent tool call, immediately before the handler, so it holds for
+// all agents (planner, worker, main agent, chat) whether or not the run has guard
+// hooks. inBase reports whether the tool is part of the agent's code-built-in
+// base set. It returns ok=false and a model-facing message to block the call.
+// The server wires it to the Interceptor.
+var CriticalGate func(ctx context.Context, agentKey, tool string, input json.RawMessage, inBase bool) (ok bool, msg string)
+
 // AugmentTools returns base plus the agent's visible skill/MCP tools, the
 // DeferredInfo, and a cleanup func the caller must defer (closes MCP clients).
 // Built-in base tools remain in code and are not filtered for visibility.
@@ -63,8 +71,12 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	}
 	out = localizeBuiltinTools(out, locale.FromContext(ctx))
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out, locale.FromContext(ctx))
+	inBase := make(map[string]bool, len(base))
+	for _, t := range base {
+		inBase[t.Name()] = true
+	}
 	for i, t := range out {
-		out[i] = guardPanic(t)
+		out[i] = &guardedTool{CoreTool: t, agentKey: agentKey, inBase: inBase[t.Name()]}
 	}
 	return out, def, cleanup
 }
@@ -76,7 +88,11 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 // last, so it covers every tool the agent can reach: domain, SDK, MCP and skill.
 func guardPanic(t actool.CoreTool) actool.CoreTool { return &guardedTool{CoreTool: t} }
 
-type guardedTool struct{ actool.CoreTool }
+type guardedTool struct {
+	actool.CoreTool
+	agentKey string
+	inBase   bool
+}
 
 func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (res actool.Result, err error) {
 	defer func() {
@@ -85,5 +101,10 @@ func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.T
 			res, err = actool.Errorf(fmt.Sprintf(locale.Text(locale.FromContext(ctx), "Tool %s internal error: %v (this call failed; try different arguments or another tool)"), g.Name(), r)), nil
 		}
 	}()
+	if gate := CriticalGate; gate != nil {
+		if ok, msg := gate(ctx, g.agentKey, g.Name(), in, g.inBase); !ok {
+			return actool.Errorf("[ScopeWeaver platform control, not target defense] This call was blocked by the platform. Reason: " + msg), nil
+		}
+	}
 	return g.CoreTool.Call(ctx, in, tc)
 }
